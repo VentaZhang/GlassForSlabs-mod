@@ -1,0 +1,98 @@
+diff -ruN '--exclude=.git' a/Sources/ObjC/ZBXHSStore.m b/Sources/ObjC/ZBXHSStore.m
+--- a/Sources/ObjC/ZBXHSStore.m	2026-12-27 09:08:27.098838493 +0800
++++ b/Sources/ObjC/ZBXHSStore.m	2026-12-27 09:08:02.112838592 +0800
+@@ -590,12 +590,23 @@
+ }
+ 
+ + (nullable NSDictionary *)profileForMode:(NSInteger)mode {
+-    NSString *name = (mode == 1) ? @"XHS-phone-profile" : @"XHS-activation-profile";
++    // mode 2 = 自定义版：以直板优化版为基线，叠加用户在界面里逐项设置的开关
++    // （UserDefaults ZBXHSCustomBooleans，键为配置键名，值为 NSNumber bool）。
++    NSString *name = (mode == 0) ? @"XHS-activation-profile" : @"XHS-phone-profile";
+     NSString *path = [[NSBundle mainBundle] pathForResource:name ofType:@"json"];
+     if (!path) return nil;
+     NSData *d = [NSData dataWithContentsOfFile:path];
+     id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+-    return [obj isKindOfClass:NSDictionary.class] ? obj : nil;
++    if (![obj isKindOfClass:NSDictionary.class]) return nil;
++    if (mode != 2) return obj;
++    NSMutableDictionary *profile = [obj mutableCopy];
++    NSMutableDictionary *booleans = [[obj[@"booleans"] isKindOfClass:NSDictionary.class] ? obj[@"booleans"] : @{} mutableCopy];
++    NSDictionary *overrides = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"ZBXHSCustomBooleans"];
++    for (NSString *key in overrides) {
++        if ([overrides[key] isKindOfClass:NSNumber.class]) booleans[key] = overrides[key];
++    }
++    profile[@"booleans"] = booleans;
++    return profile;
+ }
+ 
+ + (void)unlockLegacyLocks {
+diff -ruN '--exclude=.git' a/Sources/Swift/ModuleDetailView.swift b/Sources/Swift/ModuleDetailView.swift
+--- a/Sources/Swift/ModuleDetailView.swift	2026-12-27 09:08:27.099854010 +0800
++++ b/Sources/Swift/ModuleDetailView.swift	2026-12-27 09:08:15.590838538 +0800
+@@ -1,5 +1,39 @@
+ import SwiftUI
+ 
++/// 小红书自定义版逐项开关（魔改新增）：以直板优化版为基线，
++/// 每项写入 UserDefaults ZBXHSCustomBooleans，ZBXHSStore mode=2 时叠加。
++enum XHSCustomKeys {
++    struct Item { let key: String; let title: String; let defaultOn: Bool }
++    static let all: [Item] = [
++        Item(key: "ios_tabbar_adapt_liquid_glass", title: "底栏玻璃（关掉可保留插件底栏）", defaultOn: false),
++        Item(key: "ios_im_duo_input_glass_enable", title: "私聊输入框玻璃", defaultOn: true),
++        Item(key: "ios_bcim_duo_glass_enable", title: "私聊页面玻璃", defaultOn: true),
++        Item(key: "ios_message_box_comment_adapt_liquid_glass", title: "消息中心玻璃", defaultOn: true),
++        Item(key: "ios_board_profile_liquid_glass_adapter_0730", title: "个人页玻璃", defaultOn: true),
++        Item(key: "ios_live_liquid_glass_adapt_enable", title: "直播玻璃", defaultOn: true),
++        Item(key: "ios_note_liquid_glass_adapter_enable", title: "笔记页玻璃", defaultOn: false),
++        Item(key: "ios_note_duo_layout_v2_enable", title: "笔记折叠屏布局", defaultOn: false),
++        Item(key: "ios_base_vc_liquid_glass_adapter_enable", title: "基础页面玻璃", defaultOn: false),
++        Item(key: "ios_comment_at_vc_adapt_liquid_glass", title: "评论区玻璃", defaultOn: false),
++        Item(key: "ios_applet_liquid_glass_adapter", title: "小程序玻璃", defaultOn: true),
++        Item(key: "ios_xyqrcode_adapt_liquid_glass", title: "二维码页玻璃", defaultOn: true),
++        Item(key: "ios_dots_liquid_glass_enabled", title: "点点 AI 玻璃", defaultOn: true),
++    ]
++    static func binding(for key: String, default defaultOn: Bool) -> Binding<Bool> {
++        Binding(
++            get: {
++                let dict = UserDefaults.standard.dictionary(forKey: "ZBXHSCustomBooleans") ?? [:]
++                return (dict[key] as? NSNumber)?.boolValue ?? defaultOn
++            },
++            set: { newValue in
++                var dict = UserDefaults.standard.dictionary(forKey: "ZBXHSCustomBooleans") ?? [:]
++                dict[key] = NSNumber(value: newValue)
++                UserDefaults.standard.set(dict, forKey: "ZBXHSCustomBooleans")
++            }
++        )
++    }
++}
++
+ struct ModuleDetailView: View {
+     @EnvironmentObject private var state: AppState
+     let module: AppModule
+@@ -74,6 +108,8 @@
+                     case .xhs:
+                         Text(xhsMode == 1
+                             ? "直板优化版保留首页、底栏、消息、我的和直播的玻璃效果，笔记、搜索和视频使用直板布局。"
++                            : xhsMode == 2
++                            ? "自定义版以直板优化版为基线，逐项开关由你决定。默认关掉底栏玻璃，保留插件底栏，只开聊天等页面。"
+                             : "全局版开启所有已识别的玻璃效果。")
+                         if isOn { Text("更改模式后，关闭再开启才会生效。") }
+                         Text("仅支持 iOS 27.1 及以上系统。效果可能比较容易掉，失效后重新开启一次即可。")
+@@ -180,9 +216,16 @@
+             Picker(isOn ? "下次开启模式" : "开启模式", selection: $xhsMode) {
+                 Text("直板优化版（推荐）").tag(1)
+                 Text("全局版").tag(0)
++                Text("自定义版（逐项开关）").tag(2)
+             }
+             .pickerStyle(.menu)
+             .disabled(running)
++            if xhsMode == 2 {
++                ForEach(XHSCustomKeys.all, id: \.key) { item in
++                    Toggle(item.title, isOn: XHSCustomKeys.binding(for: item.key, default: item.defaultOn))
++                        .disabled(running)
++                }
++            }
+         }
+         if module.kind == .instagram {
+             if !igAccounts.isEmpty {
