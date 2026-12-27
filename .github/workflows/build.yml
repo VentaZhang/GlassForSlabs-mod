@@ -21,6 +21,7 @@ jobs:
           cd upstream
           export ZB_OUT="$GITHUB_WORKSPACE/artifacts/GlassForSlabs-mod.ipa"
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          mkdir -p build/obj && touch build/obj/keep.o
           zsh scripts/build.sh
           ls -lh "$GITHUB_WORKSPACE/artifacts"
       - uses: actions/upload-artifact@v4
